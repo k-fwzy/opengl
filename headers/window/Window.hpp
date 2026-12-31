@@ -3,138 +3,229 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
+
 #include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
-#include "utils.hpp"
+#include "core_types.hpp"
+#include "Error.hpp"
 
-struct 
+using namespace core;
+
+struct
 GLFWWindowDeleter {
-    void operator()(GLFWwindow* w) const {
-        if(w) glfwDestroyWindow(w);
-    }
+    void
+    operator()(
+        GLFWwindow* w
+    ) const { if(w)
+                glfwDestroyWindow(w); }
 };
 
-class Window{
+class
+Window {
 private:
-    std::string name;
-    uint16_t width,
-            height;
-    std::unique_ptr<GLFWwindow, GLFWWindowDeleter> window;
-    static constexpr uint16_t min_size = 1,
-                            max_size = INT16_MAX;
+    str name;
+    u16 width,
+        height;
+    Box<GLFWwindow,
+        GLFWWindowDeleter> window;
+    bool owns_glfw = false;
+    static constexpr u16
+        min_size = 1,
+        max_size = INT16_MAX;
 
-    constexpr bool
-    winSizeOk(
-        const uint16_t w, const uint16_t h
-    ){ return 
-        (w >= min_size && w <= max_size) && 
-        (h >= min_size && h <= max_size);
-    }
+    static constexpr bool
+    _win_size_ok(
+        const u16 width,
+        const u16 height
+    ) noexcept { return (width >= min_size &&
+                            width <= max_size) &&
+                        (height >= min_size &&
+                            height <= max_size); }
+
+    Window(
+        str win_name,
+        const u16 win_width,
+        const u16 win_height,
+        Box<GLFWwindow,
+            GLFWWindowDeleter> raw
+    ): name(std::move(win_name)),
+        width(win_width),
+        height(win_height),
+        window(std::move(raw)),
+        owns_glfw(true) {}
 
 public:
-    explicit Window(
-        const std::string& n, 
-        uint16_t w, uint16_t h
-    ): name(n), width(w), height(h) {
-        if(!winSizeOk(w, h)) throwException(
-            Severity::CRITICAL, Category::WINDOW,
-            "Invalid window size: " +
-            std::to_string(w) + ", " + std::to_string(h)
-        );
-        if(!glfwInit()) throwException(
-            Severity::CRITICAL, Category::WINDOW,
-            "glfwInit failed"
-        );
+    static Result<Window>
+    create(
+        const str& win_name,
+        const u16 width,
+        const u16 height
+    ){
+        if(!_win_size_ok(width,
+                        height))
+            return Err::crit("invalid window size {}, {}",
+                                                    width,
+                                                    height);
 
-        glfwWindowHint(GLFW_SAMPLES, 4); //4x antialiasing
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        if(!glfwInit())
+            return Err::crit("glfwInit failed");
+
+        glfwWindowHint(GLFW_SAMPLES,
+                                4); //4x antialiasing
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,
+                                                3);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,
+                                                3);
+        glfwWindowHint(GLFW_OPENGL_PROFILE,
+                        GLFW_OPENGL_CORE_PROFILE);
         #ifdef __APPLE__
-            glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+            glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT,
+                                    GL_TRUE);
         #endif
+
         GLFWmonitor* monitor = nullptr;
         GLFWwindow* share = nullptr;
-        GLFWwindow* raw = glfwCreateWindow(
-            width, height, name.c_str(), monitor, share 
-        ); if(!raw){
+        GLFWwindow* raw =
+            glfwCreateWindow(width,
+                            height,
+                            win_name.c_str(),
+                                        monitor,
+                                        share);
+        if(!raw){
             glfwTerminate();
-            throwException(
-                Severity::CRITICAL, Category::WINDOW,
-                "glfwCreateWindow failed"
-            );
+            return Err::crit("glfwCreateWindow failed");
         }
-        window.reset(raw);
+
+        Box<GLFWwindow, 
+            GLFWWindowDeleter> raw_owner(raw);
+        return Window(win_name, 
+                        width,
+                        height,
+                    std::move(raw_owner));
     }
 
-    ~Window(void){
+    ~Window() {
         window.reset();
-        glfwTerminate();
+        if(owns_glfw)
+            glfwTerminate();
     }
-    Window(const Window&) = delete;
-    Window& operator=(const Window&) = delete;
+
+    Window(
+        Window&& other
+    ) noexcept: name(std::move(other.name)),
+                width(other.width),
+                height(other.height),
+                window(std::move(other.window)),
+                owns_glfw(std::exchange(other.owns_glfw, 
+                                                false)) {}
+    Window(
+        const Window&
+    ) = delete;
+    Window&
+    operator=(
+        const Window&
+    ) = delete;
+    Window& 
+    operator=(
+        Window&&
+    ) = delete;
 
     bool
-    shouldClose(void) const {
+    should_close(
+        void
+    ) const {
         return glfwWindowShouldClose(window.get());
     }
 
-    void 
-    swapBuffers(void) const {
-        glfwSwapBuffers(window.get());
-    }
+    void
+    swap_buf(
+        void
+    ) const { glfwSwapBuffers(window.get());}
 
-    void 
-    makeContextCurrent(void) const {
+    void
+    make_ctx_curr(
+        void
+    ) const {
         glfwMakeContextCurrent(window.get());
     }
 
     void
-    clearScreen(void){
-        glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
+    clear_screen(
+        void
+    ){  glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT); }
+
+    Vec<u16>
+    get_size(
+        void
+    ){
+        u16 width = 0,
+            height = 0;
+        glfwGetWindowSize(window.get(),
+                            (int*)&width,
+                            (int*)&height);
+        return { width,
+                 height };
     }
 
-    glm::vec<2, uint16_t>
-    getSize(void){
-        int w = 0, h = 0;
-        glfwGetWindowSize(window.get(), &w, &h);
-        return {
-            static_cast<uint16_t>(w), static_cast<uint16_t>(h)
-        };
+    u16
+    get_height(
+        void
+    ){
+       u16 height = 0;
+        glfwGetWindowSize(window.get(),
+                            nullptr,
+                            (int*)&height);
+        return height;
     }
 
-    uint16_t
-    getHeight(void){
-        int h = 0;
-        glfwGetWindowSize(window.get(), nullptr, &h);
-        return static_cast<uint16_t>(h);
+    u16
+    get_width(
+        void
+    ){
+        u16 width = 0;
+        glfwGetWindowSize(window.get(),
+                            (int*)&width,
+                            nullptr);
+        return width;
     }
 
-    uint16_t
-    getWidth(void){
-        int w = 0;
-        glfwGetWindowSize(window.get(), &w, nullptr);
-        return static_cast<uint16_t>(w);
+    Result<void>
+    set_size(
+        const u16 width,
+        const u16 height
+    ){
+        if(!_win_size_ok(width, 
+                        height))
+            return Err::crit("invalid window size {}, {}",
+                                                    width,
+                                                    height);
+        glfwSetWindowSize(window.get(),
+                                width,
+                                height);
+        this->width = width;
+        this->height = height;
     }
 
-    void
-    setWindowSize(
-        const uint16_t w, const uint16_t h
-    ){ 
-        if(!winSizeOk(w, h))[[unlikely]]{ throwException(
-            Severity::MED, Category::WINDOW,
-            "Invalid window size: " +
-            std::to_string(w) + ", " + std::to_string(h)
-        );}
-        glfwSetWindowSize(window.get(), w, h);
-        width = w; height = h;
-    }
-    void setWidth(uint16_t w){ setWindowSize(w, this->height); }
-    void setHeight(uint16_t h){ setWindowSize(this->width, h); }
+    Result<void>
+    set_width(
+        const u16 width
+    ){ return set_size(width,  
+                        this->height); }
 
-    GLFWwindow* 
-    handle(void) const noexcept { 
-        return window.get(); 
+    Result<void>
+    set_height(
+        const u16 height
+    ){ return set_size(this->width,
+                        height); }
+
+    GLFWwindow*
+    handle(
+        void
+    ) const noexcept {
+        return window.get();
     }
 };

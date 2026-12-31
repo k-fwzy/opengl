@@ -5,155 +5,266 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <unordered_map>
 #include <filesystem>
+#include <utility>
+#include <system_error>
 
-#include "utils.hpp"
-#include "Exceptions.hpp"
+#include "core_types.hpp"
+#include "Error.hpp"
+#include "Io.hpp"
 
 namespace fs = std::filesystem;
+using namespace core;
 
-class 
-Shader {
+class
+    Shader
+{
 private:
     GLuint program_{0};
-    std::unordered_map<std::string, GLint> uniform_cache_;
+    HashMap<str,
+            GLint> uniform_cache_;
 
-    void 
-    destroy(void) noexcept {
-        if(program_) glDeleteProgram(program_);
+    void
+    destroy(
+        void
+    ) noexcept {
+        if(program_)
+            glDeleteProgram(program_);
         program_ = 0;
         uniform_cache_.clear();
     }
 
-    GLint 
-    uniformLocation(
-        const std::string& name
+    GLint
+    _uniform_location(
+        const str& name
     ){
-        std::string key(name);
+        str key(name);
         auto it = uniform_cache_.find(key);
-        if(it != uniform_cache_.end()) return it->second;
+        if(it != uniform_cache_.end())
+            return it->second;
 
-        GLint location = glGetUniformLocation(program_, key.c_str());
-        uniform_cache_.emplace(std::move(key), location);
+        GLint location =
+            glGetUniformLocation(program_,
+                                key.c_str());
+        uniform_cache_.emplace(std::move(key),
+                                    location);
         return location;
     }
 
-    GLuint 
-    compileStage(
-        GLenum type, 
-        const std::string& src
+    static Result<GLuint>
+    _compile_stage(
+        GLenum type,
+        const str& src
     ){
         GLuint shader = glCreateShader(type);
-        const char* p = src.data();
-        GLint len = static_cast<GLuint>(src.size());
-        glShaderSource(shader, 1, &p, &len);
+        if(!shader)
+            return Err::crit("failed to create shader object");
 
+        const char* p = src.data();
+        GLint len =
+            static_cast<GLint>(src.size());
+        glShaderSource(shader,
+                            1,
+                            &p,
+                            &len);
         glCompileShader(shader);
+
         GLint ok = GL_FALSE;
-        glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+        glGetShaderiv(shader,
+                    GL_COMPILE_STATUS,
+                                    &ok);
         if(!ok){
-            char log[1024];
-            glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+            char log[1024] = {};
+            glGetShaderInfoLog(shader,
+                                sizeof(log),
+                                    nullptr,
+                                        log);
             glDeleteShader(shader);
-            throwException(
-                Severity::CRITICAL, Category::SHADER_COMPILER, 
-                std::string("Shader compilation failure: \n") + log
-            );
+            return Err::crit("shader compilation failure:\n{}",
+                                                            log);
         }
+
+        return shader;
+    }
+
+    static Result<Shader>
+    _create_from_sources(
+        const str& vertex_source,
+        const str& fragment_source
+    ){
+        auto vertex_result =
+            _compile_stage(GL_VERTEX_SHADER, 
+                            vertex_source);
+        if(!vertex_result)
+            return vertex_result.error();
+
+        auto fragment_result =
+            _compile_stage(GL_FRAGMENT_SHADER, 
+                            fragment_source);
+        if(!fragment_result){
+            glDeleteShader(*vertex_result);
+            return fragment_result.error();
+        }
+
+        Shader shader;
+        shader.program_ = glCreateProgram();
+        if(!shader.program_){
+            glDeleteShader(*vertex_result);
+            glDeleteShader(*fragment_result);
+            return Err::crit("failed to create shader program");
+        }
+
+        glAttachShader(shader.program_, 
+                        *vertex_result);
+        glAttachShader(shader.program_, 
+                        *fragment_result);
+        glLinkProgram(shader.program_);
+
+        GLint ok = GL_FALSE;
+        glGetProgramiv(shader.program_, 
+                        GL_LINK_STATUS, 
+                                    &ok);
+        glDeleteShader(*vertex_result);
+        glDeleteShader(*fragment_result);
+        if(!ok){
+            char log[1024] = {};
+            glGetProgramInfoLog(shader.program_,
+                                    sizeof(log),
+                                        nullptr,
+                                            log);
+            return Err::crit("shader program linkage failure:\n{}",
+                                                                log);
+        }
+
         return shader;
     }
 
 public:
-    ~Shader(void){ destroy(); }
+    ~Shader(
+        void
+    ){ destroy(); }
     Shader() = default;
-    explicit 
-    Shader(
-        const std::string& vertex, 
-        const std::string& fragment
+
+    static Result<Shader>
+    create(
+        const str& vertex,
+        const str& fragment
     ){
-        if(vertex.empty() || fragment.empty()) throwException(
-            Severity::CRITICAL, Category::IO,
-            "Vertex or fragment file names not provided"
-        );
-
-        auto exeDir = fs::canonical("/proc/self/exe").parent_path();
-        auto vertex_file = std::string(exeDir / ("../resources/shaders/" + vertex));
-        auto fragment_file = std::string(exeDir / ("../resources/shaders/" + fragment));
-        std::string vertex_content = getFileContent(vertex_file);
-        std::string fragment_content = getFileContent(fragment_file);
-        
-        const char* vertex_src = vertex_content.c_str();
-        const char* fragment_src = fragment_content.c_str();
-        GLuint vertex_shader = compileStage(GL_VERTEX_SHADER, vertex_src);
-        GLuint fragment_shader = compileStage(GL_FRAGMENT_SHADER, fragment_src);
-
-        program_ = glCreateProgram();
-        glAttachShader(program_, vertex_shader);
-        glAttachShader(program_, fragment_shader);
-        glLinkProgram(program_);
-
-        GLint ok = GL_FALSE;
-        glGetProgramiv(program_, GL_LINK_STATUS, &ok);
-        if(!ok){
-            char log[1024];
-            glGetProgramInfoLog(program_, sizeof(log), nullptr, log);
-            glDeleteProgram(program_);
-            glDeleteShader(fragment_shader); glDeleteShader(vertex_shader);
-            throwException(
-                Severity::CRITICAL, Category::SHADER,
-                std::string("Shader program linkage failure: ") + log
-            );
+        if(vertex.empty() ||
+            fragment.empty())
+        {
+            return Err::crit("vertex or fragment file name not provided");
         }
-        glDeleteShader(vertex_shader);
-        glDeleteShader(fragment_shader);
+
+        std::error_code ec;
+        fs::path executable =
+            fs::canonical("/proc/self/exe", ec);
+        if(ec)
+            return Err::crit("couldn't locate executable: {}",
+                                                    ec.message());
+
+        fs::path shader_dir =
+            executable.parent_path() / "../resources/shaders";
+
+        str vertex_file =
+            (shader_dir / vertex).lexically_normal()
+                                 .string();
+        str fragment_file =
+            (shader_dir / fragment).lexically_normal()
+                                   .string();
+
+        auto vertex_result =
+            get_file_content(vertex_file);
+        if(!vertex_result)
+            return vertex_result.error();
+
+        auto fragment_result =
+            get_file_content(fragment_file);
+        if(!fragment_result)
+            return fragment_result.error();
+
+        return _create_from_sources(vertex_result.value(), 
+                                    fragment_result.value());
     }
 
-    Shader(const Shader&) = delete;
-    Shader& operator=(const Shader&) = delete;
-    Shader(Shader&& o) noexcept:
-        program_(std::exchange(o.program_, 0)),
-        uniform_cache_(std::move(o.uniform_cache_))
+    Shader(
+        const Shader&
+    ) = delete;
+    Shader&
+    operator=(
+        const Shader&
+    ) = delete;
+    Shader(
+        Shader&& o
+    ) noexcept: program_(std::exchange(o.program_,
+                                                0)),
+                uniform_cache_(std::move(o.uniform_cache_))
     {}
 
-    Shader& 
-    operator=(Shader&& o) noexcept {
+    Shader&
+    operator=(
+        Shader&& o
+    ) noexcept {
         if(this != &o){
             destroy();
-            program_ = std::exchange(o.program_, 0);
-            uniform_cache_ = std::move(o.uniform_cache_);
+            program_ =
+                std::exchange(o.program_,
+                                        0);
+            uniform_cache_ =
+                std::move(o.uniform_cache_);
         }
         return *this;
     }
 
-    void use(void) const { glUseProgram(program_); }
-    GLuint id(void) const noexcept { return program_; }
+    void
+    use(
+        void
+    ) const {
+        glUseProgram(program_);
+    }
+
+    GLuint
+    id(
+        void
+    ) const noexcept {
+        return program_;
+    }
 
     void
-    setMat4(
-        const std::string& name, 
+    set_mat4(
+        const str& name,
         const glm::mat4& m
     ){
-        GLint location = uniformLocation(name);
-        if(location >= 0) glUniformMatrix4fv(
-            location, 1, GL_FALSE, glm::value_ptr(m)
-        );
+        GLint location =
+            _uniform_location(name);
+        if(location >= 0)
+            glUniformMatrix4fv(location,
+                                    1,
+                                GL_FALSE,
+                            glm::value_ptr(m));
     }
 
     void
-    setVec3(
-        const std::string& name,
+    set_vec3(
+        const str& name,
         const glm::vec3& v
     ){
-        GLint location = uniformLocation(name);
-        if(location >= 0) glUniform3fv(
-            location, 1, glm::value_ptr(v)
-        );
+        GLint location =
+            _uniform_location(name);
+        if(location >= 0)
+            glUniform3fv(location,
+                                1,
+                        glm::value_ptr(v));
     }
 
     void
-    setFloat(
-        const std::string& name, float f
-    ){ 
-        GLint location = uniformLocation(name);
-        if(location >= 0) glUniform1f(location, f);
+    set_f(
+        const str& name,
+        const f32 val
+    ){
+        GLint location =
+            _uniform_location(name);
+        if(location >= 0)
+            glUniform1f(location,
+                            val);
     }
 };

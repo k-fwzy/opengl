@@ -1,54 +1,120 @@
 #pragma once
 
 #include <memory>
+#include <utility>
 
 #define GLT_IMPLEMENTATION
-#include <glad/glad.h>
 #include <gltext.h> /* https://github.com/vallentin/glText */
-#include "utils.hpp"
+#include "core_types.hpp"
+#include "Error.hpp"
 
-struct TextColor { float r, g, b, a; };
-struct TextPos   { float x, y, scale; };
+using namespace core;
 
-struct 
+struct TextColor { f32 r, 
+                       g, 
+                       b, 
+                       a; };
+struct TextPos   { f32 x, 
+                       y, 
+                       scale; };
+
+struct
 GLTtextDeleter {
-    void 
-    operator()(GLTtext* t) const { 
-        if(t) gltDestroyText(t); 
+    void
+    operator()(
+        GLTtext* t
+    ) const {
+        if(t)
+            gltDestroyText(t);
     }
 };
 
 class
-Text {
+    Text 
+{
 private:
-    TextColor color;
-    TextPos   position;
-    std::unique_ptr<GLTtext, GLTtextDeleter> text;
+    TextColor color_;
+    TextPos   position_;
+    Box<GLTtext, 
+        GLTtextDeleter> text_;
+
+    explicit
+    Text(
+        Box<GLTtext, 
+            GLTtextDeleter> text,
+        const TextColor color,
+        const TextPos position
+    ): color_(color), 
+        position_(position), 
+        text_(std::move(text)) {}
 public:
-    explicit Text(
-        const std::string& txt,
-        TextColor c, TextPos p
-    ): color(c), position(p), text(gltCreateText(), GLTtextDeleter{}) {
-        gltSetText(text.get(), txt.c_str());
+    static Result<Text>
+    create(
+        const str& content,
+        const TextColor color,
+        const TextPos position
+    ){
+        if(content.empty())
+            return Err::warn("text content is empty");
+
+        Box<GLTtext, 
+            GLTtextDeleter> text(gltCreateText(),
+                                GLTtextDeleter{});
+        if(!text)
+            return Err::crit("failed to create text");
+
+        gltSetText(text.get(),
+                    content.c_str());
+        return Text(std::move(text),
+                                color,
+                                position);
     }
 
     void
-    display2D(void){
-        gltColor(color.r, color.g, color.b, color.a);
+    display_2D(
+        void
+    ){
+        gltColor(color_.r,
+                 color_.g,
+                 color_.b,
+                 color_.a);
         gltBeginDraw();
-        gltDrawText2D(text.get(), position.x, position.y, position.scale);
+        gltDrawText2D(text_.get(),
+                      position_.x,
+                      position_.y,
+                      position_.scale);
         gltEndDraw();
     }
 
-    void 
-    setPosition(
-        float x, float y, float scale = 1.f
-    ){ this->position = { x, y, scale }; }
-    TextPos getPosition(void){ return position; }
+    void
+    set_pos(
+        f32 x,
+        f32 y,
+        f32 scale = -1.f
+    ){
+        f32 applied_scale = scale < 0.f
+                                ? this->position_
+                                       .scale
+                                : scale;
+        this->position_ = { x, y,
+                            applied_scale };
+    }
 
-    void 
-    setColor(
-        float r, float g, float b, float a
-    ){ this->color = { r, g, b, a }; }
-    TextColor getColor(void){ return color; }
+    TextPos
+    get_pos(
+        void
+    ){ return position_; }
+
+    void
+    set_color(
+        f32 r,
+        f32 g,
+        f32 b,
+        f32 a
+    ){ this->color_ = { r, g, b, a }; }
+
+    TextColor
+    get_color(
+        void
+    ){ return color_; }
 };
