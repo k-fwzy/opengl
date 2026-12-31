@@ -15,6 +15,8 @@
 #include "Renderer.hpp"
 #include "Physics.hpp"
 
+using namespace core;
+
 static Vec<Vertex> sphere_verts;
 static Vec<u32> sphere_idx;
 static void
@@ -62,8 +64,7 @@ sphere(
     }
 }
 
-template<typename T>
-static const Result<T>
+static const Result<i32>
 run(
     void
 ){
@@ -164,7 +165,7 @@ int
 main(
     void
 ){
-    const auto result = run<int>();
+    const auto result = run();
     if(!result)
         std::println("[{}]: {}",
                     to_string(result.error()
